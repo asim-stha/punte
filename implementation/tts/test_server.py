@@ -13,7 +13,9 @@ import server
 
 
 class FakeVoice:
-    def synthesize(self, text):
+    config = SimpleNamespace(num_speakers=1)
+
+    def synthesize(self, text, config=None):
         if 'boom' in text:
             raise RuntimeError('broken')
         # two "sentences" at 22050 Hz, 0.5 second each
@@ -24,7 +26,9 @@ class FakeVoice:
 class TtsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        server.voice = FakeVoice()
+        server.voices.clear()
+        server.voices['en'] = FakeVoice()
+        server.voices['ne'] = FakeVoice()
         cls.http = ThreadingHTTPServer(('127.0.0.1', 0), server.Handler)
         cls.base = 'http://127.0.0.1:%d' % cls.http.server_address[1]
         threading.Thread(target=cls.http.serve_forever, daemon=True).start()
@@ -54,6 +58,12 @@ class TtsTest(unittest.TestCase):
         samples = np.frombuffer(pcm, dtype='<i2')
         self.assertTrue(abs(int(samples[100]) - int(0.25 * 32767)) < 5)
 
+    def test_languages(self):
+        voices = json.loads(urllib.request.urlopen(self.base + '/voices').read())
+        self.assertEqual(voices, {'voices': ['en', 'ne']})
+        self.assertEqual(self.post({'text': 'नमस्ते', 'lang': 'ne'}).status, 200)
+        self.assertEqual(self.post({'text': 'hello', 'lang': 'ko'}).code, 400)   # no Korean voice here
+
     def test_bad_requests(self):
         self.assertEqual(self.post({'text': ''}).code, 400)
         self.assertEqual(self.post({'text': 5}).code, 400)
@@ -67,12 +77,13 @@ class TtsTest(unittest.TestCase):
 
     def test_long_text_is_cut(self):
         seen = []
-        real = server.voice.synthesize
-        server.voice.synthesize = lambda t: (seen.append(len(t)), real(t))[1]
+        voice = server.voices['en']
+        real = voice.synthesize
+        voice.synthesize = lambda t, c=None: (seen.append(len(t)), real(t))[1]
         try:
             self.assertEqual(self.post({'text': 'a' * 1000}).status, 200)
         finally:
-            server.voice.synthesize = real
+            voice.synthesize = real
         self.assertEqual(seen, [server.MAX_TEXT])
 
 
