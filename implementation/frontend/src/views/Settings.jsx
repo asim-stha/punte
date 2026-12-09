@@ -31,6 +31,21 @@ function ModelPick({ id, label, value, options, onChange }) {
   </>;
 }
 
+// a card that opens and closes; it remembers what you left open
+function Fold({ id, title, tag, children, open = false }) {
+  const key = 'punte.fold.' + id;
+  const [on, setOn] = useState(() => { try { const v = localStorage.getItem(key); return v === null ? open : v === '1'; } catch { return open; } });
+  const flip = () => setOn(v => { try { localStorage.setItem(key, v ? '0' : '1'); } catch { /* storage can be blocked */ } return !v; });
+  return (
+    <div className="card fold">
+      <button type="button" className="foldhead" onClick={flip} aria-expanded={on}>
+        <h2>{title}</h2>{tag && <span className="tag">{tag}</span>}<span className="chev" aria-hidden="true">{on ? '▾' : '▸'}</span>
+      </button>
+      {on && <div className="foldbody">{children}</div>}
+    </div>
+  );
+}
+
 export default function Settings({ b, S, set, onLogout, hidden }) {
   const voices = useVoices();
   const serverLangs = b.info.voiceLangs || [];
@@ -42,8 +57,7 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
   return (
     <section className="view g2" hidden={hidden}>
       <SystemStatus S={S} />
-      <div className="card">
-        <div className="cardhead"><h2>Connection</h2><span className="tag">{robotMode ? 'Robot mode' : 'Website mode'}</span></div>
+      <Fold id="conn" title="Connection and AI" tag={robotMode ? 'Robot mode' : 'Website mode'} open>
         <div className="line"><span className="mu">Server</span><b>{location.host}</b></div>
         {robotMode && <div className="line"><span className="mu">Robot</span><b>{b.robot === null ? 'Checking...' : b.robot ? 'Online' : 'Offline'}</b></div>}
         <label htmlFor="ai">Who answers questions</label>
@@ -63,10 +77,9 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
           <p className="mu" style={{ fontSize: 13 }}>Ollama must allow this website: set OLLAMA_ORIGINS to this site's address, then restart Ollama. Phones use the server.</p>
         </> : null}
         <div className="line"><span className="mu">AI model on the server</span><b>{b.info.model || '-'}</b></div>
-      </div>
+      </Fold>
 
-      <div className="card">
-        <h2>Voice</h2>
+      <Fold id="lang" title="Language and voice" open>
         <div className="fixed"><span className="mu">Microphone</span><b>{robotMode ? 'Robot' : 'This computer'}</b></div>
         <div className="fixed"><span className="mu">Camera</span><b>{robotMode ? 'Robot' : 'This computer'}</b></div>
         <div className="fixed"><span className="mu">Punte talks on</span><b>{robotMode ? 'Robot speaker' : 'This computer'}</b></div>
@@ -83,6 +96,9 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
           {Object.entries(LANGS).filter(([k]) => haveVoice(voices, k, serverLangs) || k === langOf(S)).map(([k, l]) => <option key={k} value={k}>{l.label}{haveVoice(voices, k, serverLangs) ? '' : ' (no voice)'}</option>)}
         </select>
         <p className="hint">The microphone listens in {LANGS[inLangOf(S)].ai}. Punte answers and speaks in {LANGS[langOf(S)].ai}. You can speak English and hear another language. Use Chrome. For good answers in other languages choose a model like gemma3 under "AI model on this computer". The robot microphone is English only for now. Only languages with a real voice are listed for answers.</p>
+      </Fold>
+
+      <Fold id="listen" title="Listening">
         <label htmlFor="mode">Voice mode</label>
         <select id="mode" value={S.mode} onChange={e => set({ mode: e.target.value })}>
           <option value="wake">Wake name (say the name first)</option>
@@ -90,9 +106,12 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
           <option value="always">Always listen (no name needed)</option>
         </select>
         {S.mode === 'wake' && <>
-          <label htmlFor="wake">Wake name (separate several with commas)</label>
-          <input type="text" id="wake" value={wakeFor(S)} onChange={e => langOf(S) === 'en' ? set({ wake: e.target.value }) : set({ wakes: { ...S.wakes, [langOf(S)]: e.target.value } })} />
+          <label htmlFor="wake">Wake name in {LANGS[inLangOf(S)].ai} (separate several with commas)</label>
+          <input type="text" id="wake" value={wakeFor(S)} onChange={e => inLangOf(S) === 'en' ? set({ wake: e.target.value }) : set({ wakes: { ...S.wakes, [inLangOf(S)]: e.target.value } })} />
         </>}
+      </Fold>
+
+      <Fold id="speak" title="Speaking">
         <label htmlFor="vc">Voice of this computer ({LANGS[answer].ai})</label>
         {voiceList.length ? <>
           <select id="vc" value={voiceFor(S)} onChange={e => set({ voices: { ...S.voices, [answer]: e.target.value } })}>
@@ -105,7 +124,9 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
         <div className="row" style={{ marginTop: 8 }}><button className="btn" onClick={b.testVoice}>Test voice</button></div>
         <label htmlFor="rt">Speaking speed</label>
         <input type="range" id="rt" min="0.6" max="1.4" step="0.1" value={S.rate} style={{ width: '100%' }} onChange={e => set({ rate: +e.target.value })} />
-        <h2 style={{ marginTop: 24 }}>Greetings</h2>
+      </Fold>
+
+      <Fold id="greet" title="Greetings">
         <div className="line">
           <div>Greet people I know<small>Say hello when a known face appears</small></div>
           <Toggle on={S.greet} onChange={v => set({ greet: v })} label="Greet people" />
@@ -120,26 +141,24 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
         </div>
         <label htmlFor="away">Greet the same person again after (minutes away)</label>
         <input type="text" id="away" inputMode="numeric" value={S.away} onChange={e => set({ away: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
-      </div>
+      </Fold>
 
-      <div className="card">
-        <h2>Privacy</h2>
+      <Fold id="priv" title="Privacy">
         <div className="line"><div>Camera<small>Face tracking and recognition</small></div>
           <Toggle on={S.cam} onChange={v => { set({ cam: v }); b.setCamera(v); }} label="Camera" /></div>
         <div className="line"><div>Microphone<small>Voice input</small></div>
           <Toggle on={S.mic} onChange={v => set({ mic: v })} label="Microphone" /></div>
         <div className="row" style={{ marginTop: 14 }}><button className="btn" onClick={onLogout}>Log out</button></div>
-      </div>
+      </Fold>
 
-      <div className="card">
-        <h2>Memory settings</h2>
+      <Fold id="mem" title="Memory settings">
         <div className="line"><div>Remember conversations<small>Keep recent chats</small></div>
           <Toggle on={S.remember} onChange={v => set({ remember: v })} label="Remember conversations" /></div>
         <div className="row" style={{ marginTop: 12 }}>
           <button className="btn" onClick={b.clearChat}>Clear conversations</button>
           <button className="btn" style={{ color: '#F87171' }} onClick={b.clearAllMemory}>Clear all memory</button>
         </div>
-      </div>
+      </Fold>
     </section>
   );
 }

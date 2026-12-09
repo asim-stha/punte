@@ -457,3 +457,9 @@ h2{display:block;width:fit-content}
 .sys small{color:var(--mu);font-size:12px}
 .sys em{flex:none;max-width:46%;text-align:right;font-style:normal;font-size:12.5px;font-weight:600;color:var(--mu)}
 .sys .ok em{color:var(--fg)}.sys .bad em{color:var(--r)}
+
+.fold{padding:0}
+.foldhead{display:flex;align-items:center;gap:10px;width:100%;padding:16px 18px;background:none;border:0;color:inherit;font:inherit;cursor:pointer;text-align:left}
+.foldhead h2{margin:0;flex:1}
+.foldhead .chev{opacity:.7}
+.foldbody{padding:0 18px 18px}
