@@ -1,6 +1,7 @@
 // System status: every container and the robot, checked live. Refreshes by itself while it is on screen.
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import Fold from './Fold';
 
 const isPhone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 
@@ -25,13 +26,13 @@ export default function SystemStatus({ S }) {
   }, [S.aiWhere, S.ol, S.localModel]);
 
   const down = parts ? parts.filter(p => !p.ok && !p.optional).length : 0;
+  const summary = !parts ? 'Checking...' : down ? down + (down === 1 ? ' problem' : ' problems') : 'All working';
   return (
-    <div className="card">
-      <div className="cardhead">
-        <h2>System status</h2>
+    <Fold id="sys" title="System status" tag={summary} tagClass={!parts ? '' : down ? 'bad' : 'ok'}>
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <span className="mu" style={{ fontSize: 13 }}>Checked again every 15 seconds</span>
         <button className="btn sm" onClick={load} disabled={busy}>{busy ? 'Checking...' : 'Check now'}</button>
       </div>
-      {parts && <p className={'sysline ' + (down ? 'bad' : 'ok')}>{down ? down + (down === 1 ? ' part needs' : ' parts need') + ' attention' : 'Everything needed is working'}</p>}
       {err && <p className="hint">{err}</p>}
       <ul className="sys">
         {(parts || []).map(p => (
@@ -42,7 +43,7 @@ export default function SystemStatus({ S }) {
           </li>
         ))}
       </ul>
-    </div>
+    </Fold>
   );
 }
 

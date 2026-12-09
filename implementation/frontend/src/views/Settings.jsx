@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Toggle from '../components/Toggle';
 import AiStatus from '../components/AiStatus';
 import SystemStatus from '../components/SystemStatus';
+import Fold from '../components/Fold';
 import { LANGS, langOf, inLangOf, wakeFor, haveVoice, voicesFor, voiceFor } from '../lib/languages';
 
 function useVoices() {
@@ -31,21 +32,6 @@ function ModelPick({ id, label, value, options, onChange }) {
   </>;
 }
 
-// a card that opens and closes; it remembers what you left open
-function Fold({ id, title, tag, children, open = false }) {
-  const key = 'punte.fold.' + id;
-  const [on, setOn] = useState(() => { try { const v = localStorage.getItem(key); return v === null ? open : v === '1'; } catch { return open; } });
-  const flip = () => setOn(v => { try { localStorage.setItem(key, v ? '0' : '1'); } catch { /* storage can be blocked */ } return !v; });
-  return (
-    <div className="card fold">
-      <button type="button" className="foldhead" onClick={flip} aria-expanded={on}>
-        <h2>{title}</h2>{tag && <span className="tag">{tag}</span>}<span className="chev" aria-hidden="true">{on ? '▾' : '▸'}</span>
-      </button>
-      {on && <div className="foldbody">{children}</div>}
-    </div>
-  );
-}
-
 export default function Settings({ b, S, set, onLogout, hidden }) {
   const voices = useVoices();
   const serverLangs = b.info.voiceLangs || [];
@@ -57,7 +43,7 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
   return (
     <section className="view g2" hidden={hidden}>
       <SystemStatus S={S} />
-      <Fold id="conn" title="Connection and AI" tag={robotMode ? 'Robot mode' : 'Website mode'} open>
+      <Fold id="conn" title="Connection and AI" open>
         <div className="line"><span className="mu">Server</span><b>{location.host}</b></div>
         {robotMode && <div className="line"><span className="mu">Robot</span><b>{b.robot === null ? 'Checking...' : b.robot ? 'Online' : 'Offline'}</b></div>}
         <label htmlFor="ai">Who answers questions</label>
