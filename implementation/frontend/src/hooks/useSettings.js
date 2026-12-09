@@ -20,6 +20,8 @@ export const DEFAULTS = {
   listenSource: 'laptop', // 'laptop' = the microphone of this computer, 'robot' = the robot's microphone
   mode: 'wake',       // 'wake' | 'push' | 'always'
   wake: 'punte, buddy',
+  lang: 'en',         // language for talking and listening: en | ko | ja | hi | ne
+  wakes: {},          // wake names for the other languages
   away: 2             // minutes away before the same person is greeted again
 };
 

@@ -2,6 +2,8 @@
 // The views only show what this hook returns.
 import { useEffect, useRef, useState } from 'react';
 import { api, AuthError } from '../api';
+import { LANGS, langOf, wakeFor, speakLang, pickVoice } from '../lib/languages';
+import { PHRASES } from '../lib/phrases';
 import { askAi } from '../lib/ai';
 import { EX, robotCommand, openCommand, smallTalk, greeting, farewell, idleAction, controlsRobot, showsFace, eventText, wakeNames, wakeSplit, systemPrompt, parseReply, keepFacts } from '../lib/commands';
 
@@ -10,7 +12,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const OPT = () => new window.faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 });
 const GAIN = 35;   // degrees of head turn for a face at the edge of the picture
 const SIGN = 1;    // change to -1 if the head turns away from your face
-const norm = s => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const norm = s => s.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 const HELLO = { cls: 'bot', text: "Hi! I'm Punte. Type a message or tap the microphone to talk." };
 
 // Some models put their reasoning in <think> tags. It should never be spoken.
@@ -45,7 +47,7 @@ export function useBuddy({ S, onLoggedOut }) {
     ws: null, closing: false, timer: 0, video: null, stream: null, loop: 0,
     cur: undefined, speaking: false, thinking: false, sayId: 0, awakeUntil: 0,
     lastSeen: 0, greetOK: false, lastGreeted: undefined, lastRec: 0, lastSend: 0,
-    rec: null, ptt: null, listening: false, mutedUntil: 0, waiting: false, lastSaid: '', voiceNote: false,
+    rec: null, ptt: null, listening: false, mutedUntil: 0, waiting: false, lastSaid: '', voiceNote: false, langNote: false, noVoice: {},
     aiState: { downUntil: 0, note: '' },
     rc: null, frameAt: 0, decoding: false, camOn: false, watching: false,
     lastP: 0, lastAct: Date.now(), lastIdle: 0, lastBye: 0
@@ -172,7 +174,7 @@ export function useBuddy({ S, onLoggedOut }) {
       if (!x.started || !live.current.S.idle || x.speaking || x.thinking || x.ptt) return;
       if (now - x.lastAct < 180000 || now - x.lastIdle < 120000) return;
       x.lastIdle = now;
-      const a = idleAction(Math.random(), Math.random(), now - x.lastSeen < 180000);
+      const a = idleAction(Math.random(), Math.random(), now - x.lastSeen < 180000, langOf(live.current.S));
       a.cmds.forEach(c => A.current.send(c));
       if (a.line) A.current.say(a.line, a.tag);
     }, 15000);
@@ -245,7 +247,7 @@ export function useBuddy({ S, onLoggedOut }) {
           } else {
             if (s.lookAt === 'face' && x.lastP !== 0 && now - x.lastSeen > 6000) { x.lastP = 0; A.current.send('p:0'); }   // nobody there: look straight again
             if (x.cur !== undefined && now - x.lastRec > 8000) {
-              if (x.cur && s.bye && now - x.lastBye > 60000) { x.lastBye = now; A.current.say(farewell(x.cur, new Date().getHours()), 'happy'); }
+              if (x.cur && s.bye && now - x.lastBye > 60000) { x.lastBye = now; A.current.say(farewell(x.cur, new Date().getHours(), langOf(live.current.S)), 'happy'); }
               x.cur = undefined; setWho('-');
             }
           }
@@ -271,7 +273,7 @@ export function useBuddy({ S, onLoggedOut }) {
     if (best && live.current.S.greet && (x.greetOK || best !== x.lastGreeted)) {
       x.greetOK = false; x.lastGreeted = best;
       x.lastAct = Date.now();
-      A.current.say(greeting(best, new Date().getHours()), 'happy');
+      A.current.say(greeting(best, new Date().getHours(), langOf(live.current.S)), 'happy');
     }
   }
 
@@ -284,7 +286,7 @@ export function useBuddy({ S, onLoggedOut }) {
     const name = (prompt('Name for this face?') || '').trim().slice(0, 40);
     if (!name) return;
     const ok = await commitFaces([...live.current.faces, { n: name, d: Array.from(f.descriptor).map(v => +v.toFixed(3)) }]);
-    if (ok) { x.cur = name; x.lastGreeted = name; setWho(name); A.current.say('Nice to meet you, ' + name, 'happy'); }
+    if (ok) { x.cur = name; x.lastGreeted = name; setWho(name); A.current.say(PHRASES[langOf(live.current.S)] ? PHRASES[langOf(live.current.S)].nice(name) : 'Nice to meet you, ' + name, 'happy'); }
   }
 
   async function deletePerson(name) {
@@ -317,7 +319,11 @@ export function useBuddy({ S, onLoggedOut }) {
       synth.cancel();
       u = new SpeechSynthesisUtterance(t);
       u.rate = s.rate || 1;
-      const v = synth.getVoices().find(vv => vv.name === s.voice); if (v) u.voice = v;
+      const code = speakLang(t, langOf(s));           // plain English words keep the English voice
+      u.lang = LANGS[code].rec;
+      const v = pickVoice(synth.getVoices(), s.voice, code);
+      if (v) u.voice = v;
+      else if (code !== 'en' && !x.noVoice[code]) { x.noVoice[code] = true; log('This computer has no ' + LANGS[code].ai + ' voice. Add it in Windows: Settings, Time and language, Speech.'); }
     }
     x.speaking = true; refreshBadge(); send('t:1');
     const lv = live.current;
@@ -338,6 +344,10 @@ export function useBuddy({ S, onLoggedOut }) {
     if (place !== 'laptop' && controlsRobot(s.sync) && !x.voiceNote && (!lv.info.voice || !lv.robot)) {   // said once, not for every sentence
       x.voiceNote = true;
       log(!lv.info.voice ? 'The robot voice is off on the server, so this computer speaks.' : 'The robot is offline, so this computer speaks.');
+    }
+    if (place !== 'laptop' && speakLang(t, langOf(s)) !== 'en') {   // the robot speaker only speaks English for now
+      if (!x.langNote) { x.langNote = true; log('The robot speaker speaks English only for now, so this computer speaks ' + LANGS[langOf(s)].ai + '.'); }
+      return laptop();
     }
     if (place === 'laptop' || !lv.info.voice || !lv.robot || !controlsRobot(s.sync)) return laptop();
     // the robot's own speaker: the server makes the audio and streams it to the robot
@@ -361,11 +371,12 @@ export function useBuddy({ S, onLoggedOut }) {
 
   async function route(text) {
     msg('me', text); x.lastAct = Date.now();
-    const o = openCommand(text);                      // checked first, so "play music on youtube" is not the robot's own song
+    const lg = langOf(live.current.S);
+    const o = openCommand(text, lg);                      // checked first, so "play music on youtube" is not the robot's own song
     if (o) return openSite(o);
-    const c = robotCommand(text);
+    const c = robotCommand(text, lg);
     if (c) { send(c.cmd); if (c.say) say(c.say); return; }
-    const t = smallTalk(text, x.cur, new Date().getHours());     // hello, bye, thanks and kind words are answered here, without the AI
+    const t = smallTalk(text, x.cur, new Date().getHours(), lg);     // hello, bye, thanks and kind words are answered here, without the AI
     if (t) return say(t.say, t.tag);
     await ask(text);
   }
@@ -376,7 +387,9 @@ export function useBuddy({ S, onLoggedOut }) {
     const chat = [...m.chat, { role: 'user', content: ((x.cur ? x.cur + ': ' : '') + text).slice(0, 1500) }].slice(-12);
     send('x:7'); x.thinking = true; refreshBadge();
     try {
-      const messages = [{ role: 'system', content: systemPrompt(x.cur, m.facts) }, ...chat];
+      const language = LANGS[langOf(s)].ai;
+      const asked = language === 'English' ? chat : chat.map((c, i) => i === chat.length - 1 ? { ...c, content: c.content + '\n\n(Answer in ' + language + '.)' } : c);   // small models need the reminder next to the question
+      const messages = [{ role: 'system', content: systemPrompt(x.cur, m.facts, language) }, ...asked];
       const raw = await askModel(s, messages);
       const r = parseReply(noThinking(raw));
       const next = { facts: [...m.facts, ...keepFacts(text, r.facts, m.facts)].slice(-50), chat: [...chat, { role: 'assistant', content: r.text.slice(0, 1500) }] };
@@ -443,7 +456,7 @@ export function useBuddy({ S, onLoggedOut }) {
 
   function makeRec(continuous, onFinal) {
     const r = new SR();
-    r.lang = 'en-US'; r.continuous = continuous; r.interimResults = false;
+    r.lang = LANGS[langOf(live.current.S)].rec; r.continuous = continuous; r.interimResults = false;
     r.onresult = e => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) { const t = e.results[i][0].transcript.trim(); if (t) onFinal(t); }
@@ -451,7 +464,8 @@ export function useBuddy({ S, onLoggedOut }) {
     };
     r.onerror = e => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
-      const hint = e.error === 'not-allowed' ? ' (allow the microphone in Chrome)'
+      const hint = e.error === 'language-not-supported' ? ' (this browser cannot listen in that language, use Chrome)'
+        : e.error === 'not-allowed' ? ' (allow the microphone in Chrome)'
         : e.error === 'network' ? ' (voice needs Chrome or Edge and an internet connection; Brave blocks it)'
         : e.error === 'audio-capture' ? ' (no microphone found)' : '';
       log('Microphone error: ' + e.error + hint);
@@ -467,11 +481,11 @@ export function useBuddy({ S, onLoggedOut }) {
     if (heardText.length >= 8 && x.lastSaid.includes(heardText)) return;   // that was the end of the robot's own sentence
     const s = live.current.S;
     if (s.mode === 'always') return route(text);
-    const { woke, rest } = wakeSplit(text, wakeNames(s.wake));
+    const { woke, rest } = wakeSplit(text, wakeNames(wakeFor(s)));
     if (woke) {
       if (rest) return route(rest);                   // "Buddy, tell me a joke"
       x.waiting = true;                               // only the name: wait for the question
-      return say('Yes?', 'surprised');
+      return say(PHRASES[langOf(s)] ? PHRASES[langOf(s)].yes : 'Yes?', 'surprised');
     }
     if (Date.now() < x.awakeUntil) { x.awakeUntil = 0; return route(text); }
     log('Ignored: ' + text);                          // shows what was heard, to help you pick a wake name
@@ -494,8 +508,9 @@ export function useBuddy({ S, onLoggedOut }) {
       if (!i.ears) return log('The listening engine is off on the server.');
       if (!r) return log('The robot is offline, so its microphone cannot be used.');
       if (x.listening) { stopListening(); return; }
+      if (langOf(live.current.S) !== 'en') log('The robot microphone understands English only for now.');
       setListening(true); sendListen();
-      return log('Listening with the robot - say the wake name first' + (live.current.S.mode === 'always' ? '' : ' (' + live.current.S.wake + ')'));
+      return log('Listening with the robot - say the wake name first' + (live.current.S.mode === 'always' ? '' : ' (' + wakeFor(live.current.S) + ')'));
     }
     if (!SR) return log('This browser cannot listen. Use Chrome or Edge, or type your message.');
     if (live.current.S.mode === 'push') return log('Push-to-talk mode: hold the microphone button or the Space key.');

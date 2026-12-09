@@ -1,6 +1,8 @@
 // chat history panel: the whole conversation and quick things to say (typing is in the bar at the bottom)
 import { useEffect, useRef } from 'react';
 import AiStatus from '../components/AiStatus';
+import { PHRASES } from '../lib/phrases';
+import { langOf } from '../lib/languages';
 
 const SUGGESTIONS = ['Say hello', 'Play some music', 'Look left', 'Spin around', 'Play music on YouTube'];
 
@@ -22,7 +24,7 @@ export default function Chat({ b, S, set, hidden }) {
           ))}
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          {SUGGESTIONS.map(t => <button key={t} className="btn" onClick={() => b.route(t)}>{t}</button>)}
+          {(PHRASES[langOf(S)] ? PHRASES[langOf(S)].chips : SUGGESTIONS).map(t => <button key={t} className="btn" onClick={() => b.route(t)}>{t}</button>)}
         </div>
       </div>
     </section>

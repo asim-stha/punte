@@ -24,7 +24,7 @@ const SYNC = new Set(['both', 'web', 'robot', 'none']);   // how the website and
 const BYTES_PER_SECOND = 32000;                         // robot speaker: 16 kHz x 2 bytes
 const GAP_MS = 700;                                    // this much quiet from the robot mic ends a sentence
 const MIN_SENTENCE = 12800;                            // 0.4 seconds of audio, shorter is only noise
-const MAX_SENTENCE = 480000;                           // 15 seconds
+const MAX_SENTENCE = 256000;                           // 8 seconds, the listening container takes 15 at most
 const MAX_FRAME = 100 * 1024;                           // biggest picture we accept (bytes)
 const CHAT_PER_MIN = +process.env.CHAT_PER_MIN || 20;   // ai questions per minute for one user
 const SPEAK_PER_MIN = +process.env.SPEAK_PER_MIN || 30; // robot sentences per minute for one user
@@ -193,8 +193,9 @@ function micChunk(buf) {
 }
 async function endSentence() {
   clearTimeout(heardTimer);
-  const pcm = Buffer.concat(heardChunks);
+  const all = Buffer.concat(heardChunks);
   heardChunks = []; heardBytes = 0;
+  const pcm = all.subarray(0, Math.min(all.length, MAX_SENTENCE) & ~1);   // never more than the container accepts, and a whole number of samples
   if (pcm.length < MIN_SENTENCE || waiting >= 2) return;
   waiting++;
   try {

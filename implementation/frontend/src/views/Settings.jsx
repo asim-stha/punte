@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Toggle from '../components/Toggle';
 import AiStatus from '../components/AiStatus';
 import SystemStatus from '../components/SystemStatus';
+import { LANGS, langOf, wakeFor, haveVoice } from '../lib/languages';
 
 function useVoices() {
   const [voices, setVoices] = useState([]);
@@ -34,7 +35,7 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
   const voices = useVoices();
   const device = S.aiWhere !== 'server';
   const robotMode = S.appMode === 'robot';
-  const localList = [...new Set(['llama3.1:8b', 'llama3.2:3b', ...b.models.filter(m => !/cloud/i.test(m))])];
+  const localList = [...new Set(['llama3.1:8b', 'llama3.2:3b', 'gemma3:4b', ...b.models.filter(m => !/cloud/i.test(m))])];
   return (
     <section className="view g2" hidden={hidden}>
       <SystemStatus S={S} />
@@ -70,6 +71,11 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
           {b.info.ears ? 'Stay within 1 to 2 meters of the robot. Press the microphone button to start. Push-to-talk works like the wake name here.' : 'The listening engine is off on the server.'}
           {!b.info.voice && ' The voice engine is off on the server, so this computer talks.'}
         </p>}
+        <label htmlFor="lang">Language</label>
+        <select id="lang" value={langOf(S)} onChange={e => set({ lang: e.target.value })}>
+          {Object.entries(LANGS).filter(([k]) => haveVoice(voices, k) || k === langOf(S)).map(([k, l]) => <option key={k} value={k}>{l.label}{haveVoice(voices, k) ? '' : ' (no voice on this computer)'}</option>)}
+        </select>
+        {langOf(S) !== 'en' && <p className="hint">Punte listens, answers and speaks in {LANGS[langOf(S)].ai} on this computer. Use Chrome. For good {LANGS[langOf(S)].ai} answers choose a model like gemma3 under "AI model on this computer". The robot microphone and speaker are English only for now.</p>}
         <label htmlFor="mode">Voice mode</label>
         <select id="mode" value={S.mode} onChange={e => set({ mode: e.target.value })}>
           <option value="wake">Wake name (say the name first)</option>
@@ -78,7 +84,7 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
         </select>
         {S.mode === 'wake' && <>
           <label htmlFor="wake">Wake name (separate several with commas)</label>
-          <input type="text" id="wake" value={S.wake} onChange={e => set({ wake: e.target.value })} />
+          <input type="text" id="wake" value={wakeFor(S)} onChange={e => langOf(S) === 'en' ? set({ wake: e.target.value }) : set({ wakes: { ...S.wakes, [langOf(S)]: e.target.value } })} />
         </>}
         <label htmlFor="vc">Voice of this computer</label>
         <select id="vc" value={S.voice} onChange={e => set({ voice: e.target.value })}>

@@ -1,0 +1,65 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>render</title>
+<style>html,body{margin:0;background:#f4f1ea}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/rt/node_modules/three/build/three.module.js","three/addons/":"/rt/node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+const q = new URLSearchParams(location.search);
+const view = q.get('v') || 'assembly';
+const W = +(q.get('w') || 1200), H = +(q.get('h') || 900);
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.shadowMap.enabled = true; document.body.appendChild(r.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#f4f1ea');
+scene.add(new THREE.HemisphereLight(0xffffff, 0xb9ad98, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.7); sun.position.set(250, -300, 500); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(-300, 200, 200); scene.add(fill);
+const cam = new THREE.PerspectiveCamera(30, W / H, 1, 5000); cam.up.set(0, 0, 1);
+const L = new STLLoader();
+const load = u => new Promise(res => L.load(u, g => { g.computeVertexNormals(); res(g); }));
+const mat = (c, o = 1) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, metalness: 0.05, transparent: o < 1, opacity: o });
+const C = { body_tub: '#e9e4da', lid: '#e3ddd0', back_panel: '#d9d2c4', shelf: '#c9c0ae', turntable: '#e9e4da', head_bracket: '#f0a05a',
+  head_shell: '#f6f4ef', head_cover: '#e6e2d8', oled_clamp: '#3a3f4a', ear: '#5ec8e0', antenna: '#5ec8e0' };
+const COMP = ['speaker','battery','converter','switch','perfboard','esp32','amp','capacitor','uln2003','esp32_cam','pir','dht11','stepper','shaft','servo','oled','mic','ir_sensor','hub','horn'];
+const CC = { oled: '#101418', speaker: '#222', battery: '#f2c31b', converter: '#c8302c', perfboard: '#b07a3a', esp32: '#1b1c1f', pir: '#fff', servo: '#3550c8', stepper: '#b9bfc6', esp32_cam: '#222' };
+async function add(path, color, opacity, explode) {
+  const g = await load(path); const m = new THREE.Mesh(g, mat(color, opacity));
+  if (explode) m.position.set(...explode); scene.add(m); return m;
+}
+const EX = { lid: [0, 0, 40], back_panel: [0, 90, 0], shelf: [0, 0, 0], turntable: [0, 0, 70], head_bracket: [0, 0, 100], head_shell: [0, 0, 130],
+  head_cover: [0, 80, 130], oled_clamp: [0, 25, 130], ear: [0, 0, 130], antenna: [0, 0, 160] };
+(async () => {
+  if (view === 'neck' || view === 'neckx') {
+    const ex = view === 'neckx';
+    await add('/print3d/place/lid.stl', '#e3ddd0', 0.35, null);
+    await add('/print3d/place/stepper.stl', '#b9bfc6', 1, null);
+    await add('/print3d/place/shaft.stl', '#c9a24a', 1, null);
+    await add('/print3d/place/turntable.stl', '#f0a05a', 1, ex ? [0, 0, 22] : null);
+    await add('/print3d/place/servo.stl', '#3550c8', 1, ex ? [-28, 0, 22] : null);
+    await add('/print3d/place/horn.stl', '#ffffff', 1, ex ? [14, 0, 22] : null);
+    await add('/print3d/place/head_bracket.stl', '#5ec8e0', 1, ex ? [30, 0, 22] : null);
+    cam.position.set(150, -190, 210); cam.lookAt(0, 0, 140);
+  } else if (view === 'assembly' || view === 'exploded' || view === 'inside' || view === 'face') {
+    const ex = view === 'exploded';
+    for (const p of Object.keys(C)) {
+      if (view === 'inside' && ['body_tub','lid','back_panel','head_shell','head_cover'].includes(p)) await add(`/print3d/place/${p}.stl`, C[p], 0.18, null);
+      else await add(`/print3d/place/${p}.stl`, C[p], 1, ex ? EX[p] : null);
+    }
+    if (view !== 'exploded') for (const c of COMP) await add(`/print3d/place/${c}.stl`, CC[c] || '#2f6fd0', 1, null);
+    const tgt = new THREE.Vector3(0, 0, view === 'exploded' ? 170 : 125);
+    const pos = view === 'face' ? [70, -260, 230] : view === 'exploded' ? [480, -620, 380] : [330, -460, 300];
+    if (view === 'face') tgt.set(0, 0, 214);
+    cam.position.set(...pos); cam.lookAt(tgt);
+  } else {
+    // one part as it lies on the bed
+    const g = await load(`/print3d/stl/${view}.stl`); g.computeBoundingBox();
+    const b = g.boundingBox, c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+    g.translate(-c.x, -c.y, -b.min.z);
+    scene.add(new THREE.Mesh(g, mat(C[view] || '#e9e4da')));
+    const grid = new THREE.GridHelper(260, 26, 0xb8ad97, 0xd9d1c0); grid.rotation.x = Math.PI / 2; scene.add(grid);
+    const d = Math.max(s.x, s.y, s.z) * 2.3 + 40;
+    cam.position.set(d * 0.55, -d * 0.75, d * 0.6); cam.lookAt(0, 0, s.z * 0.35);
+  }
+  r.render(scene, cam); document.title = 'done';
+})();
+</script></body></html>

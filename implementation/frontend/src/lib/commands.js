@@ -1,11 +1,16 @@
 // Small pure helpers (no React), so they are easy to test.
+import { PHRASES } from './phrases.js';
 
 export const EX = { neutral: 0, happy: 1, sad: 2, angry: 3, sleepy: 4, surprised: 5, love: 6, think: 7 };
 export const NAMES = ['Neutral', 'Happy', 'Sad', 'Angry', 'Sleepy', 'Surprised', 'Love', 'Think'];
 export const FACE_CLASS = ['', 'happy', 'sad', 'angry', 'sleepy', 'wow', 'love', 'think', 'happy'];
 
 // Spoken or typed words that control the robot directly (no AI needed).
-export function robotCommand(text) {
+export function robotCommand(text, lang = 'en') {
+  return englishCommand(text) || localCommand(text, PHRASES[lang]);
+}
+
+function englishCommand(text) {
   const s = text.toLowerCase();
   if (/stop (the )?(music|song)/.test(s)) return { cmd: 'm:-1', say: 'Stopped.' };
   if (/play.*(music|song)/.test(s)) return { cmd: 'm:' + Math.floor(Math.random() * 3) };
@@ -17,6 +22,22 @@ export function robotCommand(text) {
   if (/\b(?:look|head|tilt) down\b/.test(s)) return { cmd: 'h:-18' };
   if (/\b(?:head|look) (?:level|straight)\b/.test(s)) return { cmd: 'h:0' };
   if (/\b(?:beep|chirp)\b/.test(s)) return { cmd: 'c:2' };
+  return null;
+}
+
+// the same commands in the chosen language
+function localCommand(text, L) {
+  if (!L) return null;
+  const c = L.commands;
+  if (c.stop.test(text)) return { cmd: 'm:-1', say: L.stopped };
+  if (c.play.test(text)) return { cmd: 'm:' + Math.floor(Math.random() * 3) };
+  if (c.left.test(text)) return { cmd: 'r:-45' };
+  if (c.right.test(text)) return { cmd: 'r:45' };
+  if (c.front.test(text)) return { cmd: 'p:0' };
+  if (c.up.test(text)) return { cmd: 'h:18' };
+  if (c.down.test(text)) return { cmd: 'h:-18' };
+  if (c.beep.test(text)) return { cmd: 'c:2' };
+  if (c.spin.test(text)) return { cmd: 'r:360' };
   return null;
 }
 
@@ -35,7 +56,11 @@ const youtube = q => ({
 
 // Words that open a website or search: "open youtube", "play lofi on youtube", "play mr beast latest video", "google cats".
 // Gives back { url, say } or null. It runs before robotCommand, so "play music on youtube" does not start the robot's own song.
-export function openCommand(text) {
+export function openCommand(text, lang = 'en') {
+  return englishOpen(text) || localOpen(text, PHRASES[lang]);
+}
+
+function englishOpen(text) {
   const s = text.toLowerCase().replace(/[!?,]+/g, ' ').replace(/\.+(\s|$)/g, ' ').replace(/\s+/g, ' ').trim()
     .replace(/^(?:(?:yes|yeah|ok|okay|please|hey|hi)\s+)+/, '');    // the recognizer often keeps a "yes" or "please" at the start
   const yt = s.match(/\bplay (.+?) (?:on|in|from) youtube\b/) ||
@@ -55,6 +80,26 @@ export function openCommand(text) {
   return null;
 }
 
+// "open YouTube", "search YouTube for ..." and "search Google for ..." in the chosen language
+function localOpen(text, L) {
+  if (!L) return null;
+  const s = text.replace(/[!?,.！？。、]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let m = s.match(L.open.yt);
+  if (m) {
+    const q = m[1].trim();
+    return L.open.generic.test(q) ? { url: youtube('music').url, say: L.music } : { url: youtube(q).url, say: L.searchYT(q) };
+  }
+  m = s.match(L.open.google);
+  if (m) return { url: 'https://www.google.com/search?q=' + encodeURIComponent(m[1].trim()), say: L.searchG(m[1].trim()) };
+  m = s.match(L.open.site);
+  if (m) {
+    const shown = m[1].trim();
+    const key = L.sites[shown.replace(/\s+/g, '').toLowerCase().replace(/(?:사이트|홈페이지|앱|のサイト|サイト|ホームページ|アプリ|वेबसाइट|साइट)$/, '')];
+    if (key && SITES[key]) return { url: SITES[key], say: L.opening(shown) };
+  }
+  return null;
+}
+
 // "buddy, robo" -> ['buddy', 'robo']
 export const wakeNames = str => String(str || 'punte').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
 
@@ -62,14 +107,18 @@ export const wakeNames = str => String(str || 'punte').toLowerCase().split(',').
 // The name must be a whole word, so the name "bud" does not wake on "budget".
 export function wakeSplit(text, names) {
   for (const n of names) {
-    const m = new RegExp('\\b' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').exec(text);
+    const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // plain letters must be a whole word; Korean, Japanese and Hindi names are found inside a sentence
+    const re = /^[\x00-\x7F]+$/.test(n) ? new RegExp('(?<![\\p{L}\\p{N}])' + esc + '(?![\\p{L}\\p{N}])', 'iu') : new RegExp(esc, 'iu');
+    const m = re.exec(text);
     if (m) return { woke: true, rest: text.slice(m.index + m[0].length).replace(/^[\s,.!?]+/, '') };
   }
   return { woke: false, rest: text };
 }
 
-export function systemPrompt(who, facts) {
+export function systemPrompt(who, facts, language) {
   return 'You are Punte, a small friendly desk robot with an OLED face. Reply in 1-2 short sentences. ' +
+    (language && language !== 'English' ? `Reply only in ${language}. Write the whole answer in ${language}; only the first tag stays in English. ` : '') +
     'Start the reply with one tag: [neutral], [happy], [sad], [angry], [sleepy], [surprised], [love] or [think]. ' +
     'You cannot open websites, play videos or search the internet yourself, so never say that you did. ' +
     'If something is worth remembering about the user, add a final line "REMEMBER: <fact>". ' +
@@ -125,14 +174,18 @@ export function people(faces) {
 // ---------- greetings, goodbyes and small talk (no AI needed, so they work offline and answer fast) ----------
 const nameBit = n => (n ? ', ' + n : '');
 
-export function greeting(name, hour) {
+export function greeting(name, hour, lang = 'en') {
+  const L = PHRASES[lang];
+  if (L) return hour >= 5 && hour < 12 ? L.morning(name) : hour >= 12 && hour < 18 ? L.afternoon(name) : hour >= 18 && hour < 22 ? L.evening(name) : L.late(name);
   if (hour >= 5 && hour < 12) return 'Good morning' + nameBit(name) + '!';
   if (hour >= 12 && hour < 18) return 'Good afternoon' + nameBit(name) + '!';
   if (hour >= 18 && hour < 22) return 'Good evening' + nameBit(name) + '!';
   return 'Hi' + nameBit(name) + ', you are up late!';
 }
 
-export function farewell(name, hour) {
+export function farewell(name, hour, lang = 'en') {
+  const L = PHRASES[lang];
+  if (L) return hour >= 21 || hour < 5 ? L.night(name) : hour >= 18 ? L.byeEvening(name) : L.byeDay(name);
   if (hour >= 21 || hour < 5) return 'Good night' + nameBit(name) + '! Sleep well.';
   if (hour >= 18) return 'Bye' + nameBit(name) + ', have a good evening!';
   return 'Bye' + nameBit(name) + ', have a nice day!';
@@ -151,7 +204,28 @@ const FEEL = new RegExp("\\b(?:i am|i'm|im|i feel|i felt|feeling)\\s+(?:so |very
 const NOT_FEEL = new RegExp("\\b(?:not|never|don't|dont|isn't|aren't)\\s+(?:\\w+\\s+)?(?:" + FEEL_WORDS + ')\\b');
 
 // Short things people say that Punte can answer by itself. Gives { say, tag } or null.
-export function smallTalk(text, name, hour) {
+export function smallTalk(text, name, hour, lang = 'en') {
+  return englishTalk(text, name, hour) || localTalk(text, name, hour, lang);
+}
+
+function localTalk(text, name, hour, lang) {
+  const L = PHRASES[lang];
+  if (!L) return null;
+  const s = String(text).replace(/[!?.,！？。、]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  const w = L.words;
+  if (s.length <= 14 && w.thanks.test(s)) return { say: L.thanks, tag: 'happy' };
+  if (s.length <= 18 && w.bye.test(s)) return { say: farewell(name, hour, lang), tag: hour >= 21 || hour < 5 ? 'sleepy' : 'happy' };
+  if (s.length <= 14 && w.hello.test(s)) return { say: greeting(name, hour, lang), tag: 'happy' };
+  if (s.length <= 24 && w.howAre.test(s)) return { say: L.howAre, tag: 'happy' };
+  if (s.length <= 40 && !/[?？]/.test(text)) {
+    if (w.badDay.test(s)) return { say: L.badDay, tag: 'sad' };
+    for (const [re, key, tag] of w.feel) if (re.test(s)) return { say: L[key], tag };
+  }
+  return null;
+}
+
+function englishTalk(text, name, hour) {
   const s = String(text).toLowerCase().replace(/[!?.,]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
   const words = s.split(' ').length;
@@ -184,9 +258,10 @@ const IDLE = [
   { cmds: ['x:6'], tag: 'love' }
 ];
 const IDLE_LINES = ["Psst, I'm still here.", 'Remember to drink some water.', 'You are doing great today.', 'Want to hear a song? Just ask.'];
-export function idleAction(r1, r2, near) {
+export function idleAction(r1, r2, near, lang = 'en') {
   const a = IDLE[Math.min(IDLE.length - 1, Math.floor(r1 * IDLE.length))];
-  const line = near ? IDLE_LINES[Math.min(IDLE_LINES.length - 1, Math.floor(r2 * IDLE_LINES.length))] : '';
+  const lines = PHRASES[lang] ? PHRASES[lang].idle : IDLE_LINES;
+  const line = near ? lines[Math.min(lines.length - 1, Math.floor(r2 * lines.length))] : '';
   return { cmds: a.cmds, tag: a.tag, line };
 }
 
