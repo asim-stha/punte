@@ -37,6 +37,7 @@ test.before(async () => {
     let body = ''; req.on('data', d => body += d);
     req.on('end', () => {
       if (req.url === '/health') return res.end('ok');
+      if (req.url === '/voices') return res.end(JSON.stringify({ voices: ['en', 'ne'] }));
       if (JSON.parse(body).text.includes('fail')) { res.statusCode = 500; return res.end('no'); }
       res.end(VOICE_BYTES);
     });
@@ -214,6 +215,22 @@ test('speak: the voice audio is streamed to the robot speaker', async () => {
   assert.ok(audio.every(b => b.length <= 640));                  // small pieces, the robot has a small buffer
   assert.equal((await call('/api/speak', 'POST', { text: 'please fail' }, authed())).status, 502);
   esp.close();
+});
+
+test('voice: the website gets a WAV file in the chosen language', async () => {
+  const r = await call('/api/voice', 'POST', { text: 'नमस्ते', lang: 'ne' }, authed());
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-type'), /audio\/wav/);
+  const b = Buffer.from(await r.arrayBuffer());
+  assert.equal(b.subarray(0, 4).toString(), 'RIFF');
+  assert.equal(b.subarray(8, 12).toString(), 'WAVE');
+  assert.equal(b.length, 44 + VOICE_BYTES.length);
+  assert.equal(b.readUInt32LE(24), 16000);                                   // sample rate
+  assert.equal((await call('/api/voice', 'POST', { text: 'hi', lang: 'ko' }, authed())).status, 400);   // no Korean voice on the server
+  assert.equal((await call('/api/voice', 'POST', { text: '  ' }, authed())).status, 400);
+  assert.equal((await call('/api/voice', 'POST', { text: 'hi' })).status, 401);
+  assert.equal((await call('/api/voice', 'POST', { text: 'please fail' }, authed())).status, 502);
+  assert.deepEqual((await (await call('/api/status', 'GET', null, authed())).json()).voiceLangs, ['en', 'ne']);
 });
 
 test('speak: needs a login, a text and an online robot', async () => {

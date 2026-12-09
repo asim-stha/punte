@@ -12,3 +12,11 @@ export async function api(path, method = 'GET', body) {
   if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
   return j;
 }
+
+// like api(), but the answer is a file (the server voice makes an audio file)
+export async function apiBlob(path, body) {
+  const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 401) throw new AuthError('Please log in');
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'HTTP ' + r.status);
+  return r.blob();
+}

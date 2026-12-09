@@ -6,10 +6,10 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install -r requirements.txt
 
-# the voice is downloaded once while the image is built (about 60 MB), so the container needs no internet when it runs
-ARG VOICE=en_US-lessac-medium
-ENV VOICE=${VOICE} VOICE_DIR=/voices
-RUN python -m piper.download_voices ${VOICE} --download-dir /voices
+# the voices are downloaded once while the image is built (about 60 MB for English, about 80 MB for Nepali), so the container needs no internet when it runs
+ARG VOICES="en_US-lessac-medium ne_NP-google-medium"
+ENV VOICES=${VOICES} VOICE_DIR=/voices
+RUN python -m piper.download_voices ${VOICES} --download-dir /voices
 
 COPY server.py ./
 RUN useradd --system --no-create-home app

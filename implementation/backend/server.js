@@ -86,7 +86,7 @@ app.use('/api', wrap(async (req, res, next) => {
   next();
 }));
 
-app.get('/api/status', (req, res) => res.json({ esp: esps.size > 0, cam: cams.size > 0, model: ai.model, storage: storage.kind, voice: tts.enabled, ears: stt.enabled }));
+app.get('/api/status', wrap(async (req, res) => res.json({ esp: esps.size > 0, cam: cams.size > 0, model: ai.model, storage: storage.kind, voice: tts.enabled, voiceLangs: await tts.langs(), ears: stt.enabled })));
 
 // the status page: asks every part if it works right now
 app.get('/api/system', wrap(async (req, res) => {
@@ -105,16 +105,49 @@ app.get('/api/system', wrap(async (req, res) => {
   ] });
 }));
 
+// which language to speak: the voice container must have a voice for it (English if nothing is asked)
+async function pickLang(req, res) {
+  const lang = typeof req.body?.lang === 'string' ? req.body.lang : 'en';
+  if (!(await tts.langs()).includes(lang)) { res.status(400).json({ error: 'no voice for that language' }); return null; }
+  return lang;
+}
+
+// 16 kHz, 16-bit, mono samples in a WAV wrapper, so a browser can play them
+function wav(pcm) {
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0); h.writeUInt32LE(36 + pcm.length, 4); h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(16000, 24); h.writeUInt32LE(BYTES_PER_SECOND, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
 // the robot speaks: text -> audio (voice container) -> robot, at the speed the speaker plays it
 app.post('/api/speak', limit(SPEAK_PER_MIN), wrap(async (req, res) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 400) : '';
   if (!text) return res.status(400).json({ error: 'text needed' });
   if (!tts.enabled) return res.status(503).json({ error: 'voice engine is off' });
   if (!esps.size) return res.status(409).json({ error: 'robot is offline' });
+  const lang = await pickLang(req, res);
+  if (!lang) return;
   try {
-    const pcm = await tts.synth(text);
+    const pcm = await tts.synth(text, lang);
     playToRobots(pcm);
     res.json({ ms: Math.round(pcm.length / BYTES_PER_SECOND * 1000) });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+}));
+
+// the website speaks with the server's voice (for languages the browser has no voice for): text -> audio file
+app.post('/api/voice', limit(SPEAK_PER_MIN), wrap(async (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 400) : '';
+  if (!text) return res.status(400).json({ error: 'text needed' });
+  if (!tts.enabled) return res.status(503).json({ error: 'voice engine is off' });
+  const lang = await pickLang(req, res);
+  if (!lang) return;
+  try {
+    res.type('audio/wav').send(wav(await tts.synth(text, lang)));
   } catch (e) {
     res.status(502).json({ error: e.message });
   }

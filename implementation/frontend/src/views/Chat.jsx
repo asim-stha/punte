@@ -2,7 +2,7 @@
 import { useEffect, useRef } from 'react';
 import AiStatus from '../components/AiStatus';
 import { PHRASES } from '../lib/phrases';
-import { langOf } from '../lib/languages';
+import { inLangOf } from '../lib/languages';
 
 const SUGGESTIONS = ['Say hello', 'Play some music', 'Look left', 'Spin around', 'Play music on YouTube'];
 
@@ -24,7 +24,7 @@ export default function Chat({ b, S, set, hidden }) {
           ))}
         </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          {(PHRASES[langOf(S)] ? PHRASES[langOf(S)].chips : SUGGESTIONS).map(t => <button key={t} className="btn" onClick={() => b.route(t)}>{t}</button>)}
+          {(PHRASES[inLangOf(S)] ? PHRASES[inLangOf(S)].chips : SUGGESTIONS).map(t => <button key={t} className="btn" onClick={() => b.route(t)}>{t}</button>)}
         </div>
       </div>
     </section>

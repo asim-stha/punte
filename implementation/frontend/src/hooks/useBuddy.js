@@ -1,8 +1,8 @@
 // All of Punte's behaviour in one place: robot link, camera + faces, talking, voice, chat, memory.
 // The views only show what this hook returns.
 import { useEffect, useRef, useState } from 'react';
-import { api, AuthError } from '../api';
-import { LANGS, langOf, wakeFor, speakLang, pickVoice } from '../lib/languages';
+import { api, apiBlob, AuthError } from '../api';
+import { LANGS, langOf, inLangOf, wakeFor, speakLang, pickVoice, voiceFor } from '../lib/languages';
 import { PHRASES } from '../lib/phrases';
 import { askAi } from '../lib/ai';
 import { EX, robotCommand, openCommand, smallTalk, greeting, farewell, idleAction, controlsRobot, showsFace, eventText, wakeNames, wakeSplit, systemPrompt, parseReply, keepFacts } from '../lib/commands';
@@ -314,19 +314,21 @@ export function useBuddy({ S, onLoggedOut }) {
     const id = ++x.sayId, s = live.current.S;
     send('x:' + (EX[e] ?? 0)); msg('bot', t, url); x.lastSaid = norm(t);
     const synth = window.speechSynthesis;             // some browsers have no voice, then the text is only shown
-    let u = null;
+    const code = speakLang(t, langOf(s));             // plain English words keep the English voice
+    const lv = live.current;
+    const serverHas = (lv.info.voiceLangs || []).includes(code);   // the server can speak this language
+    let u = null, v = null;
     if (synth) {
       synth.cancel();
       u = new SpeechSynthesisUtterance(t);
       u.rate = s.rate || 1;
-      const code = speakLang(t, langOf(s));           // plain English words keep the English voice
       u.lang = LANGS[code].rec;
-      const v = pickVoice(synth.getVoices(), s.voice, code);
+      v = pickVoice(synth.getVoices(), code === langOf(s) ? voiceFor(s) : code === 'en' ? ((s.voices && s.voices.en) || s.voice) : '', code);
       if (v) u.voice = v;
-      else if (code !== 'en' && !x.noVoice[code]) { x.noVoice[code] = true; log('This computer has no ' + LANGS[code].ai + ' voice. Add it in Windows: Settings, Time and language, Speech.'); }
     }
+    const needsServer = code !== 'en' && !v && serverHas;          // no voice on this computer: the server speaks
+    if (code !== 'en' && !v && !serverHas && !x.noVoice[code]) { x.noVoice[code] = true; log('There is no ' + LANGS[code].ai + ' voice on this computer or on the server, so the text is only shown.'); }
     x.speaking = true; refreshBadge(); send('t:1');
-    const lv = live.current;
     const done = () => {                              // can only run once per sentence, and never gets stuck
       if (id !== x.sayId) return;
       x.speaking = false; x.mutedUntil = Date.now() + 1500;   // short pause, so the microphone does not hear the end of its own voice
@@ -334,8 +336,23 @@ export function useBuddy({ S, onLoggedOut }) {
       refreshBadge(); send('t:0');
       setTimeout(() => send('x:0'), 3000);
     };
+    const web = () => {                               // the server's voice, played on this computer
+      setTimeout(done, 25000);
+      apiBlob('voice', { text: t, lang: code }).then(blob => {
+        if (id !== x.sayId) return;
+        const a = new Audio(URL.createObjectURL(blob));
+        a.onended = () => { URL.revokeObjectURL(a.src); done(); };
+        a.onerror = done;
+        return a.play();
+      }).catch(e => {
+        if (lostLogin(e)) return;
+        if (id === x.sayId) log('The server voice did not work (' + e.message + ').');
+        done();
+      });
+    };
     const laptop = () => {                            // the voice of this computer
-      if (!u) return setTimeout(done, 600 + t.length * 60);
+      if (needsServer) return web();
+      if (!u || (code !== 'en' && !v)) return setTimeout(done, 600 + t.length * 60);
       u.onend = done; u.onerror = done;
       setTimeout(done, 3000 + t.length * 90 / (s.rate || 1));
       synth.speak(u);
@@ -345,14 +362,11 @@ export function useBuddy({ S, onLoggedOut }) {
       x.voiceNote = true;
       log(!lv.info.voice ? 'The robot voice is off on the server, so this computer speaks.' : 'The robot is offline, so this computer speaks.');
     }
-    if (place !== 'laptop' && speakLang(t, langOf(s)) !== 'en') {   // the robot speaker only speaks English for now
-      if (!x.langNote) { x.langNote = true; log('The robot speaker speaks English only for now, so this computer speaks ' + LANGS[langOf(s)].ai + '.'); }
-      return laptop();
-    }
-    if (place === 'laptop' || !lv.info.voice || !lv.robot || !controlsRobot(s.sync)) return laptop();
+    // the robot speaker can speak English and the languages the server has a voice for (for example Nepali)
+    if (place === 'laptop' || !lv.info.voice || !lv.robot || !controlsRobot(s.sync) || (code !== 'en' && !serverHas)) return laptop();
     // the robot's own speaker: the server makes the audio and streams it to the robot
     setTimeout(done, 25000);                          // never stays stuck if the server does not answer
-    api('speak', 'POST', { text: t }).then(r => {
+    api('speak', 'POST', { text: t, lang: code }).then(r => {
       if (id === x.sayId && place === 'robot') setTimeout(done, r.ms + 400);
     }).catch(e => {
       if (lostLogin(e)) return;
@@ -371,12 +385,12 @@ export function useBuddy({ S, onLoggedOut }) {
 
   async function route(text) {
     msg('me', text); x.lastAct = Date.now();
-    const lg = langOf(live.current.S);
-    const o = openCommand(text, lg);                      // checked first, so "play music on youtube" is not the robot's own song
+    const inL = inLangOf(live.current.S), outL = langOf(live.current.S);   // the language you speak, the language Punte answers in
+    const o = openCommand(text, inL, outL);                      // checked first, so "play music on youtube" is not the robot's own song
     if (o) return openSite(o);
-    const c = robotCommand(text, lg);
+    const c = robotCommand(text, inL, outL);
     if (c) { send(c.cmd); if (c.say) say(c.say); return; }
-    const t = smallTalk(text, x.cur, new Date().getHours(), lg);     // hello, bye, thanks and kind words are answered here, without the AI
+    const t = smallTalk(text, x.cur, new Date().getHours(), inL, outL);     // hello, bye, thanks and kind words are answered here, without the AI
     if (t) return say(t.say, t.tag);
     await ask(text);
   }
@@ -456,7 +470,7 @@ export function useBuddy({ S, onLoggedOut }) {
 
   function makeRec(continuous, onFinal) {
     const r = new SR();
-    r.lang = LANGS[langOf(live.current.S)].rec; r.continuous = continuous; r.interimResults = false;
+    r.lang = LANGS[inLangOf(live.current.S)].rec; r.continuous = continuous; r.interimResults = false;
     r.onresult = e => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) { const t = e.results[i][0].transcript.trim(); if (t) onFinal(t); }
@@ -508,7 +522,7 @@ export function useBuddy({ S, onLoggedOut }) {
       if (!i.ears) return log('The listening engine is off on the server.');
       if (!r) return log('The robot is offline, so its microphone cannot be used.');
       if (x.listening) { stopListening(); return; }
-      if (langOf(live.current.S) !== 'en') log('The robot microphone understands English only for now.');
+      if (inLangOf(live.current.S) !== 'en') log('The robot microphone understands English only for now.');
       setListening(true); sendListen();
       return log('Listening with the robot - say the wake name first' + (live.current.S.mode === 'always' ? '' : ' (' + wakeFor(live.current.S) + ')'));
     }
@@ -537,6 +551,8 @@ export function useBuddy({ S, onLoggedOut }) {
     return () => { removeEventListener('keydown', down); removeEventListener('keyup', up); };
   }, []);
 
+  const testVoice = () => say(greeting(x.cur || '', new Date().getHours(), langOf(live.current.S)), 'happy');   // the Test voice button in Settings
+
   A.current = { send, say, route, heard, recognize, pttStart, pttStop };
 
   return {
@@ -545,6 +561,6 @@ export function useBuddy({ S, onLoggedOut }) {
     videoRef, robotCanvasRef, setViewing,
     // actions
     send, say, route, connect, setCamera, learnFace, deletePerson,
-    toggleListening, pttStart, pttStop, addFact, deleteFact, clearChat, clearAllMemory, refreshModels
+    toggleListening, pttStart, pttStop, testVoice, addFact, deleteFact, clearChat, clearAllMemory, refreshModels
   };
 }

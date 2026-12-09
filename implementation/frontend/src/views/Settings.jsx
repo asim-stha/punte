@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import Toggle from '../components/Toggle';
 import AiStatus from '../components/AiStatus';
 import SystemStatus from '../components/SystemStatus';
-import { LANGS, langOf, wakeFor, haveVoice } from '../lib/languages';
+import { LANGS, langOf, inLangOf, wakeFor, haveVoice, voicesFor, voiceFor } from '../lib/languages';
 
 function useVoices() {
   const [voices, setVoices] = useState([]);
@@ -33,6 +33,9 @@ function ModelPick({ id, label, value, options, onChange }) {
 
 export default function Settings({ b, S, set, onLogout, hidden }) {
   const voices = useVoices();
+  const serverLangs = b.info.voiceLangs || [];
+  const answer = langOf(S);
+  const voiceList = voicesFor(voices, answer);
   const device = S.aiWhere !== 'server';
   const robotMode = S.appMode === 'robot';
   const localList = [...new Set(['llama3.1:8b', 'llama3.2:3b', 'gemma3:4b', ...b.models.filter(m => !/cloud/i.test(m))])];
@@ -71,11 +74,15 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
           {b.info.ears ? 'Stay within 1 to 2 meters of the robot. Press the microphone button to start. Push-to-talk works like the wake name here.' : 'The listening engine is off on the server.'}
           {!b.info.voice && ' The voice engine is off on the server, so this computer talks.'}
         </p>}
-        <label htmlFor="lang">Language</label>
-        <select id="lang" value={langOf(S)} onChange={e => set({ lang: e.target.value })}>
-          {Object.entries(LANGS).filter(([k]) => haveVoice(voices, k) || k === langOf(S)).map(([k, l]) => <option key={k} value={k}>{l.label}{haveVoice(voices, k) ? '' : ' (no voice on this computer)'}</option>)}
+        <label htmlFor="inl">I speak</label>
+        <select id="inl" value={inLangOf(S)} onChange={e => set({ inLang: e.target.value })}>
+          {Object.entries(LANGS).map(([k, l]) => <option key={k} value={k}>{l.label}</option>)}
         </select>
-        {langOf(S) !== 'en' && <p className="hint">Punte listens, answers and speaks in {LANGS[langOf(S)].ai} on this computer. Use Chrome. For good {LANGS[langOf(S)].ai} answers choose a model like gemma3 under "AI model on this computer". The robot microphone and speaker are English only for now.</p>}
+        <label htmlFor="lang">Punte answers in</label>
+        <select id="lang" value={langOf(S)} onChange={e => set({ lang: e.target.value })}>
+          {Object.entries(LANGS).filter(([k]) => haveVoice(voices, k, serverLangs) || k === langOf(S)).map(([k, l]) => <option key={k} value={k}>{l.label}{haveVoice(voices, k, serverLangs) ? '' : ' (no voice)'}</option>)}
+        </select>
+        <p className="hint">The microphone listens in {LANGS[inLangOf(S)].ai}. Punte answers and speaks in {LANGS[langOf(S)].ai}. You can speak English and hear another language. Use Chrome. For good answers in other languages choose a model like gemma3 under "AI model on this computer". The robot microphone is English only for now. Only languages with a real voice are listed for answers.</p>
         <label htmlFor="mode">Voice mode</label>
         <select id="mode" value={S.mode} onChange={e => set({ mode: e.target.value })}>
           <option value="wake">Wake name (say the name first)</option>
@@ -86,11 +93,16 @@ export default function Settings({ b, S, set, onLogout, hidden }) {
           <label htmlFor="wake">Wake name (separate several with commas)</label>
           <input type="text" id="wake" value={wakeFor(S)} onChange={e => langOf(S) === 'en' ? set({ wake: e.target.value }) : set({ wakes: { ...S.wakes, [langOf(S)]: e.target.value } })} />
         </>}
-        <label htmlFor="vc">Voice of this computer</label>
-        <select id="vc" value={S.voice} onChange={e => set({ voice: e.target.value })}>
-          <option value="">Default</option>
-          {voices.map(v => <option key={v.name}>{v.name}</option>)}
-        </select>
+        <label htmlFor="vc">Voice of this computer ({LANGS[answer].ai})</label>
+        {voiceList.length ? <>
+          <select id="vc" value={voiceFor(S)} onChange={e => set({ voices: { ...S.voices, [answer]: e.target.value } })}>
+            <option value="">Best voice (automatic)</option>
+            {voiceList.map(v => <option key={v.name} value={v.name}>{v.name}{v.localService ? '' : ' (needs internet)'}</option>)}
+          </select>
+        </> : <p className="hint">{answer !== 'en' && serverLangs.includes(answer)
+          ? 'This computer has no ' + LANGS[answer].ai + ' voice, so the voice of the server speaks it.'
+          : 'This computer has no ' + LANGS[answer].ai + ' voice.'}</p>}
+        <div className="row" style={{ marginTop: 8 }}><button className="btn" onClick={b.testVoice}>Test voice</button></div>
         <label htmlFor="rt">Speaking speed</label>
         <input type="range" id="rt" min="0.6" max="1.4" step="0.1" value={S.rate} style={{ width: '100%' }} onChange={e => set({ rate: +e.target.value })} />
         <h2 style={{ marginTop: 24 }}>Greetings</h2>

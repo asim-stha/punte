@@ -6,8 +6,11 @@ export const NAMES = ['Neutral', 'Happy', 'Sad', 'Angry', 'Sleepy', 'Surprised',
 export const FACE_CLASS = ['', 'happy', 'sad', 'angry', 'sleepy', 'wow', 'love', 'think', 'happy'];
 
 // Spoken or typed words that control the robot directly (no AI needed).
-export function robotCommand(text, lang = 'en') {
-  return englishCommand(text) || localCommand(text, PHRASES[lang]);
+// inLang = the language the person speaks, outLang = the language Punte answers in
+export function robotCommand(text, inLang = 'en', outLang = inLang) {
+  const c = englishCommand(text) || localCommand(text, PHRASES[inLang]);
+  if (c && c.say) c.say = PHRASES[outLang] ? PHRASES[outLang].stopped : 'Stopped.';
+  return c;
 }
 
 function englishCommand(text) {
@@ -51,13 +54,18 @@ const SITES = {
 const GENERIC = /^(?:some |any |a |the )?(?:music|songs?|something)$/;
 const youtube = q => ({
   url: 'https://www.youtube.com/results?search_query=' + encodeURIComponent(GENERIC.test(q) ? 'popular music mix' : q),
-  say: GENERIC.test(q) ? 'Opening music on YouTube.' : 'Searching YouTube for ' + q + '.'
+  say: GENERIC.test(q) ? 'Opening music on YouTube.' : 'Searching YouTube for ' + q + '.',
+  kind: GENERIC.test(q) ? 'music' : 'yt', arg: q
 });
 
 // Words that open a website or search: "open youtube", "play lofi on youtube", "play mr beast latest video", "google cats".
 // Gives back { url, say } or null. It runs before robotCommand, so "play music on youtube" does not start the robot's own song.
-export function openCommand(text, lang = 'en') {
-  return englishOpen(text) || localOpen(text, PHRASES[lang]);
+export function openCommand(text, inLang = 'en', outLang = inLang) {
+  const o = englishOpen(text) || localOpen(text, PHRASES[inLang]);
+  const L = PHRASES[outLang];
+  if (o && L) o.say = o.kind === 'music' ? L.music : o.kind === 'yt' ? L.searchYT(o.arg) : o.kind === 'google' ? L.searchG(o.arg) : L.opening(o.arg);
+  else if (o) o.say = o.kind === 'music' ? 'Opening music on YouTube.' : o.kind === 'yt' ? 'Searching YouTube for ' + o.arg + '.' : o.kind === 'google' ? 'Searching Google for ' + o.arg + '.' : 'Opening ' + o.arg + '.';
+  return o;
 }
 
 function englishOpen(text) {
@@ -70,12 +78,12 @@ function englishOpen(text) {
   const p = s.match(/^play (?:me )?(.+)/);                 // "play despacito" -> YouTube; "play a song" stays the robot's own tune
   if (p && !GENERIC.test(p[1])) return youtube(p[1]);
   const g = s.match(/^(?:google|search(?: google)?(?: for)?) (.+)/);
-  if (g) return { url: 'https://www.google.com/search?q=' + encodeURIComponent(g[1]), say: 'Searching Google for ' + g[1] + '.' };
+  if (g) return { url: 'https://www.google.com/search?q=' + encodeURIComponent(g[1]), say: 'Searching Google for ' + g[1] + '.', kind: 'google', arg: g[1] };
   const o = s.match(/^(?:open|go to|launch) (?:the )?(.+?)(?: (?:website|site|page|app))?$/);
   if (o) {
     const name = o[1];
-    if (SITES[name]) return { url: SITES[name], say: 'Opening ' + name + '.' };
-    if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|dev|kr|np|edu)$/.test(name)) return { url: 'https://' + name, say: 'Opening ' + name + '.' };
+    if (SITES[name]) return { url: SITES[name], say: 'Opening ' + name + '.', kind: 'site', arg: name };
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|io|dev|kr|np|edu)$/.test(name)) return { url: 'https://' + name, say: 'Opening ' + name + '.', kind: 'site', arg: name };
   }
   return null;
 }
@@ -87,15 +95,15 @@ function localOpen(text, L) {
   let m = s.match(L.open.yt);
   if (m) {
     const q = m[1].trim();
-    return L.open.generic.test(q) ? { url: youtube('music').url, say: L.music } : { url: youtube(q).url, say: L.searchYT(q) };
+    return L.open.generic.test(q) ? { ...youtube('music'), say: L.music } : { ...youtube(q), say: L.searchYT(q) };
   }
   m = s.match(L.open.google);
-  if (m) return { url: 'https://www.google.com/search?q=' + encodeURIComponent(m[1].trim()), say: L.searchG(m[1].trim()) };
+  if (m) return { url: 'https://www.google.com/search?q=' + encodeURIComponent(m[1].trim()), say: L.searchG(m[1].trim()), kind: 'google', arg: m[1].trim() };
   m = s.match(L.open.site);
   if (m) {
     const shown = m[1].trim();
     const key = L.sites[shown.replace(/\s+/g, '').toLowerCase().replace(/(?:사이트|홈페이지|앱|のサイト|サイト|ホームページ|アプリ|वेबसाइट|साइट)$/, '')];
-    if (key && SITES[key]) return { url: SITES[key], say: L.opening(shown) };
+    if (key && SITES[key]) return { url: SITES[key], say: L.opening(key), kind: 'site', arg: key };
   }
   return null;
 }
@@ -199,28 +207,45 @@ const FEELINGS = [
   [['angry'], 'That sounds hard. I am listening if you want to talk about it.', 'sad'],
   [['bored'], 'Bored? I can play a song for you. Just say play a song.', 'happy']
 ];
+const FEEL_KEYS = ['sad', 'tired', 'anxious', 'angry', 'bored'];   // the same order as FEELINGS
 const FEEL_WORDS = FEELINGS.flatMap(f => f[0]).join('|');
 const FEEL = new RegExp("\\b(?:i am|i'm|im|i feel|i felt|feeling)\\s+(?:so |very |really |a bit |kind of |pretty |just )?(" + FEEL_WORDS + ')\\b');
 const NOT_FEEL = new RegExp("\\b(?:not|never|don't|dont|isn't|aren't)\\s+(?:\\w+\\s+)?(?:" + FEEL_WORDS + ')\\b');
 
 // Short things people say that Punte can answer by itself. Gives { say, tag } or null.
-export function smallTalk(text, name, hour, lang = 'en') {
-  return englishTalk(text, name, hour) || localTalk(text, name, hour, lang);
+export function smallTalk(text, name, hour, inLang = 'en', outLang = inLang) {
+  const r = englishTalk(text, name, hour) || localTalk(text, inLang);
+  if (!r) return null;
+  return { say: r.say && outLang === 'en' ? r.say : render(r.key, name, hour, outLang), tag: r.tag };
 }
 
-function localTalk(text, name, hour, lang) {
+// the same answer in the language Punte speaks
+function render(key, name, hour, out) {
+  const L = PHRASES[out];
+  if (key === 'bye') return farewell(name, hour, out);
+  if (key === 'hello') return greeting(name, hour, out);
+  if (L) return L[key];
+  if (key === 'thanks') return "You're welcome!";
+  if (key === 'howAre') return "I'm doing great, thanks for asking! How are you?";
+  if (key === 'badDay') return "I'm sorry today was hard. Tomorrow can be better. I'm here with you.";
+  return FEELINGS[FEEL_KEYS.indexOf(key)][1];
+}
+
+// what a sentence in the chosen language means: { key, tag } or null
+function localTalk(text, lang) {
   const L = PHRASES[lang];
   if (!L) return null;
   const s = String(text).replace(/[!?.,！？。、]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
   const w = L.words;
-  if (s.length <= 14 && w.thanks.test(s)) return { say: L.thanks, tag: 'happy' };
-  if (s.length <= 18 && w.bye.test(s)) return { say: farewell(name, hour, lang), tag: hour >= 21 || hour < 5 ? 'sleepy' : 'happy' };
-  if (s.length <= 14 && w.hello.test(s)) return { say: greeting(name, hour, lang), tag: 'happy' };
-  if (s.length <= 24 && w.howAre.test(s)) return { say: L.howAre, tag: 'happy' };
+  const night = new Date().getHours() >= 21 || new Date().getHours() < 5;
+  if (s.length <= 14 && w.thanks.test(s)) return { key: 'thanks', tag: 'happy' };
+  if (s.length <= 18 && w.bye.test(s)) return { key: 'bye', tag: night ? 'sleepy' : 'happy' };
+  if (s.length <= 14 && w.hello.test(s)) return { key: 'hello', tag: 'happy' };
+  if (s.length <= 24 && w.howAre.test(s)) return { key: 'howAre', tag: 'happy' };
   if (s.length <= 40 && !/[?？]/.test(text)) {
-    if (w.badDay.test(s)) return { say: L.badDay, tag: 'sad' };
-    for (const [re, key, tag] of w.feel) if (re.test(s)) return { say: L[key], tag };
+    if (w.badDay.test(s)) return { key: 'badDay', tag: 'sad' };
+    for (const [re, key, tag] of w.feel) if (re.test(s)) return { key, tag };
   }
   return null;
 }
@@ -229,20 +254,20 @@ function englishTalk(text, name, hour) {
   const s = String(text).toLowerCase().replace(/[!?.,]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return null;
   const words = s.split(' ').length;
-  if (words <= 4 && /^(?:thank you|thanks|thx)\b/.test(s)) return { say: "You're welcome!", tag: 'happy' };
+  if (words <= 4 && /^(?:thank you|thanks|thx)\b/.test(s)) return { say: "You're welcome!", tag: 'happy', key: 'thanks' };
   if (words <= 5 && /^(?:good ?bye|bye(?: bye)?|see you(?: later| soon| tomorrow)?|good night|i have to go|i gotta go)\b/.test(s)) {
-    return { say: farewell(name, hour), tag: hour >= 21 || hour < 5 ? 'sleepy' : 'happy' };
+    return { say: farewell(name, hour), tag: hour >= 21 || hour < 5 ? 'sleepy' : 'happy', key: 'bye' };
   }
-  if (words <= 4 && /^(?:hello|hi|hey|yo|good (?:morning|afternoon|evening))\b/.test(s)) return { say: greeting(name, hour), tag: 'happy' };
-  if (/^how are you(?: doing| today)?$/.test(s)) return { say: "I'm doing great, thanks for asking! How are you?", tag: 'happy' };
+  if (words <= 4 && /^(?:hello|hi|hey|yo|good (?:morning|afternoon|evening))\b/.test(s)) return { say: greeting(name, hour), tag: 'happy', key: 'hello' };
+  if (/^how are you(?: doing| today)?$/.test(s)) return { say: "I'm doing great, thanks for asking! How are you?", tag: 'happy', key: 'howAre' };
   if (words <= 10 && !ASKING.test(s)) {
     if (/\b(?:bad|terrible|rough|awful|horrible|long) day\b/.test(s) && !NOT_FEEL.test(s)) {
-      return { say: "I'm sorry today was hard. Tomorrow can be better. I'm here with you.", tag: 'sad' };
+      return { say: "I'm sorry today was hard. Tomorrow can be better. I'm here with you.", tag: 'sad', key: 'badDay' };
     }
     const m = s.match(FEEL);
     if (m && !NOT_FEEL.test(s)) {
       const f = FEELINGS.find(x => x[0].includes(m[1]));
-      return { say: f[1], tag: f[2] };
+      return { say: f[1], tag: f[2], key: FEEL_KEYS[FEELINGS.indexOf(f)] };
     }
   }
   return null;
